@@ -96,6 +96,13 @@ code{font-family:var(--code);font-size:.88em}
 .top .vsub{font-size:13.5px;color:var(--ink-2);margin-top:3px}
 .devchip{display:flex;align-items:center;gap:10px;height:44px;padding:0 16px 0 14px;border:1px solid var(--line);
   border-radius:12px;background:var(--card);font-size:13.5px;color:var(--ink-2);box-shadow:var(--sh)}
+body.guest .rail [data-nav="control"],body.guest .rail [data-nav="team"],body.guest #acctBtn,body.guest section.ai{display:none}
+.guestchip{display:flex;align-items:center;gap:12px;height:44px;padding:0 6px 0 14px;border:1px solid var(--line);border-radius:12px;
+  background:var(--card);box-shadow:var(--sh);font-size:13.5px;color:var(--ink-2);white-space:nowrap}
+.guestchip b{font-weight:600;color:var(--ink)}
+.guestchip a{height:32px;display:inline-flex;align-items:center;padding:0 12px;border-radius:9px;background:var(--soft);color:var(--ink);text-decoration:none;font-weight:500}
+.guestchip a:hover{background:var(--line)}
+@media (max-width:760px){.guestchip span{display:none}}
 .devchip .led{width:8px;height:8px;border-radius:50%;background:var(--good);flex:none;
   box-shadow:0 0 0 4px color-mix(in srgb,var(--good) 18%,transparent),0 0 12px var(--good)}
 .devchip .led.warn{background:var(--warn);box-shadow:0 0 0 4px color-mix(in srgb,var(--warn) 18%,transparent),0 0 12px var(--warn)}
@@ -731,7 +738,7 @@ input.scrub::-moz-range-thumb{width:14px;height:14px;border-radius:50%;backgroun
 </style>
 
 <div class="gate" id="gate" hidden></div>
-<div class="verbadge" id="verBadge" title="HelioWatch 1.0.0, built Nov 19, 2026 from commit 676e65f">v1.0.0 · 676e65f · Nov 19, 2026</div>
+<div class="verbadge" id="verBadge" title="HelioWatch 1.0.0, built Nov 30, 2026 from commit ff21578">v1.0.0 · ff21578 · Nov 30, 2026</div>
 <div class="app">
 <nav class="rail" id="tabs" aria-label="Sections">
   <div class="mark" title="HelioWatch"><svg width="28" height="28" viewBox="0 0 26 26" aria-hidden="true">
@@ -1075,12 +1082,16 @@ input.scrub::-moz-range-thumb{width:14px;height:14px;border-radius:50%;backgroun
   var link = /type=(invite|recovery|signup|magiclink)/.exec(location.hash || '');
   var mode = link && (link[1] === 'invite' || link[1] === 'recovery') ? 'setpw' : 'in';
   var msg = '', err = '', busy = false, sb;
+  /* ?guest: a read-only look at the team's guest tracker, with no sign-in (see the guest_view migration) */
+  var guest = /[?&]guest(=|&|$)/.test(location.search);
   var esc = function (s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); };
 
   function paint() {
     var h = '<div class="gate-card"><div class="gate-brand"><svg width="34" height="34" viewBox="0 0 26 26" aria-hidden="true"><circle cx="13" cy="13" r="5.2" fill="var(--accent)"/>' +
       '<g stroke="var(--accent)" stroke-width="1.8" stroke-linecap="round"><path d="M13 1.7v3M13 21.3v3M1.7 13h3M21.3 13h3"/></g></svg><div><b>HelioWatch</b><span>Solar tracker console · New Mexico Tech</span></div></div>';
-    if (mode === 'loading') h += '<h2>Loading the console…</h2><p class="gnote">Fetching the tracker data for your team.</p>';
+    if (mode === 'loading') h += '<h2>Loading the console…</h2><p class="gnote">' + (guest ? 'Fetching the tracker’s readings and 3D model.' : 'Fetching the tracker data for your team.') + '</p>';
+    else if (mode === 'guestoff') h += '<h2>The guest view is off</h2><p class="gnote">This tracker isn’t being shown to guests right now. Team members can still sign in.</p>' +
+      '<a class="btn primary" href="' + esc(location.pathname) + '">Sign in</a>';
     else if (mode === 'setpw') h += '<h2>' + (link && link[1] === 'invite' ? 'Welcome — choose a password' : 'Choose a new password') + '</h2>' +
       '<form id="bForm" class="gform"><label>Password<input type="password" name="pw" minlength="8" required autocomplete="new-password"></label>' +
       '<button class="btn primary" type="submit"' + (busy ? ' disabled' : '') + '>Save and continue</button></form>';
@@ -1115,19 +1126,22 @@ input.scrub::-moz-range-thumb{width:14px;height:14px;border-radius:50%;backgroun
      the local build, from the private bucket on the published site */
   async function start() {
     mode = 'loading'; paint();
-    var mem = await sb.from('team_members').select('team_id', { count: 'exact', head: true });
-    if (!mem.count) { mode = 'noteam'; paint(); return; }
+    if (!guest) {
+      var mem = await sb.from('team_members').select('team_id', { count: 'exact', head: true });
+      if (!mem.count) { mode = 'noteam'; paint(); return; }
+    }
     var live = await window.hwLiveSites(sb);
-    if (live.error) { mode = 'nodata'; err = live.error; paint(); return; }
+    if (live.error) { mode = guest ? 'guestoff' : 'nodata'; err = guest ? '' : live.error; paint(); return; }
     if (!window.HW_CAD) {
       /* fetched directly, not with storage.download(), so the browser checks for a
          newer upload each time instead of reusing its cached copy for an hour */
-      var tok = (await sb.auth.getSession()).data.session.access_token;
+      var ses = guest ? null : (await sb.auth.getSession()).data.session, tok = ses ? ses.access_token : cfg.anonKey;
       var got = await Promise.all(['kinematics.json', 'tracker.glb'].map(function (n) {
         return fetch(cfg.url + '/storage/v1/object/authenticated/console/' + n, { cache: 'no-cache', headers: { Authorization: 'Bearer ' + tok, apikey: cfg.anonKey } })
           .then(function (r) { return r.ok ? { data: r } : { error: r.status }; }, function (e) { return { error: e }; });
       }));
       if (got.find(function (g) { return g.error; })) {
+        if (guest) { mode = 'guestoff'; paint(); return; }
         mode = 'in'; err = 'The 3D model has not been uploaded yet. An owner can upload it from the Team page of the local console.'; paint(); return;
       }
       window.HW_KIN = JSON.parse(await got[0].data.text());
@@ -1147,8 +1161,11 @@ input.scrub::-moz-range-thumb{width:14px;height:14px;border-radius:50%;backgroun
 
   try {
     var mod = await import('https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/+esm');
-    sb = mod.createClient(cfg.url, cfg.anonKey, { auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true } });
+    /* a guest never uses a stored sign-in, even on a member's own browser */
+    sb = guest ? mod.createClient(cfg.url, cfg.anonKey, { auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false, storageKey: 'hw-guest' } })
+               : mod.createClient(cfg.url, cfg.anonKey, { auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true } });
   } catch (e) { err = 'Could not load the sign-in service. Check your connection and reload.'; paint(); return; }
+  if (guest) { window.HW_GUEST = true; return start(); }
   var s = await sb.auth.getSession();
   if (s.data.session && mode !== 'setpw') return start();
   if (mode === 'setpw' && !s.data.session) { mode = 'in'; err = 'That link has expired or was already used. Ask for a new invite, or reset your password.'; }
@@ -1159,6 +1176,15 @@ input.scrub::-moz-range-thumb{width:14px;height:14px;border-radius:50%;backgroun
 (function () {
 'use strict';
 var SITES = window.HW_SITES;
+/* guest view (?guest): watch only. Control, Team and the account button are
+   hidden; the database also refuses every write from a guest. */
+var GUEST = !!window.HW_GUEST;
+if (GUEST) {
+  document.body.classList.add('guest');
+  var gc = document.createElement('div'); gc.className = 'guestchip';
+  gc.innerHTML = '<span><b>Guest view</b> · read only</span><a href="' + location.pathname + '">Team sign-in</a>';
+  var dc = document.getElementById('sitebtn'); if (dc) dc.parentNode.insertBefore(gc, dc);
+}
 var SITE_IDS = Object.keys(SITES).sort();
 var siteId = SITE_IDS[0];
 var D, M, C, ROWS, LAST, STEP, AXES;
@@ -2939,6 +2965,7 @@ function demoSync() {
 /* ── server ── */
 async function acctBoot() {
   var cfg = window.HW_SUPABASE;
+  if (GUEST) { ACCT.mode = 'guest'; ACCT.role = 'viewer'; acctPaint(); devPoll(); return; }
   if (!cfg || !cfg.url || !cfg.anonKey) { ACCT.mode = 'demo'; demoSync(); acctPaint(); return; }
   try {
     /* if this page cannot reach the account server (offline, or a sandboxed preview),
@@ -2981,6 +3008,9 @@ async function acctReload() {
     ACCT.invites = inv.data || [];
     var tx = await sb.from('sms_log').select('created_at, to_phone, status, body, error, channel').eq('team_id', ACCT.team.id).order('created_at', { ascending: false }).limit(15);
     ACCT.texts = tx.data || [];
+    /* the guest switch: absent (no card) until the guest_view migration is applied */
+    var gv = await sb.from('trackers').select('id, guest_view').eq('team_id', ACCT.team.id).order('created_at').limit(1);
+    ACCT.guest = !gv.error && gv.data && gv.data[0] ? { id: gv.data[0].id, on: !!gv.data[0].guest_view } : null;
     var pa = await sb.from('trajectories').select('id, name, points, outside, updated_at').eq('team_id', ACCT.team.id).order('updated_at', { ascending: false });
     ACCT.paths = pa.data || [];
   }
@@ -3006,6 +3036,10 @@ var DEV_ONLINE_S = 30;                     /* posts are ~5 s apart, but a slow T
 function devAgo(s) { return s < 60 ? Math.round(s) + ' s ago' : s < 3600 ? Math.round(s / 60) + ' min ago' : s < 86400 ? Math.round(s / 3600) + ' h ago' : Math.round(s / 86400) + ' d ago'; }
 function devUptime(s) { var h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60); return h ? h + ' h ' + m + ' min' : m ? m + ' min ' + (s % 60) + ' s' : s + ' s'; }
 async function devPoll() {
+  if (ACCT.mode === 'guest' && window.HW_LIVE) {
+    var g = await window.HW_LIVE.sb.from('trackers').select('device_id, name, site, last_seen_at, last_sample').order('created_at');
+    DEV.err = g.error ? g.error.message : ''; DEV.trackers = g.data || []; devPaint(); return;
+  }
   if (ACCT.mode !== 'signedin' || !ACCT.team) { devPaint(); return; }
   var r = await ACCT.sb.from('trackers').select('device_id, name, site, last_seen_at, last_sample').eq('team_id', ACCT.team.id).order('created_at');
   DEV.err = r.error ? r.error.message : ''; DEV.trackers = r.data || [];
@@ -3028,7 +3062,7 @@ function devPaint() {
     if (age != null) h +=
       row('Board', esc(d.board || '—')) + row('Firmware', esc(s.fw || '—')) + row('Mode', esc(s.mode || '—')) +
       row('Uptime', d.uptime_s != null ? devUptime(d.uptime_s) : '&mdash;') +
-      row('Wi-Fi signal', d.rssi_dbm != null ? d.rssi_dbm + ' dBm' : '&mdash;') + row('IP address', esc(d.ip || '—')) +
+      row('Wi-Fi signal', d.rssi_dbm != null ? d.rssi_dbm + ' dBm' : '&mdash;') + (ACCT.mode === 'guest' ? '' : row('IP address', esc(d.ip || '—'))) +
       row('Sample #', s.seq != null ? s.seq : '&mdash;') +
       /* the sensors read higher when darker; shown by corner as seen from the front of the panel */
       row('Light sensors (raw, higher = darker)', 'TL ' + (a.A3 != null ? a.A3 : '–') + ' · TR ' + (a.A0 != null ? a.A0 : '–') +
@@ -3215,6 +3249,14 @@ function teamHTML() {
   /* team-wide test: a real (test) alert, delivered on each member's channels */
   if (!demo && mg) h += '<div class="card"><h3>Test the whole team</h3><p class="cap">Sends a test alert to all ' + ACCT.roster.length + ' members on the channels each one chose, exactly as a real fault would. Results show under Recent alerts sent. Once every 5 minutes.</p>' +
     '<div class="trj-row"><button class="btn primary" id="teamTest"' + (ACCT.busy ? ' disabled' : '') + '>Send test to everyone</button><button class="btn" id="refreshLog">Refresh results</button></div></div>';
+  /* guest view: a sign-in-free, watch-only link (supabase/migrations/*_guest_view.sql) */
+  if (!demo && mg && ACCT.guest) {
+    var gurl = location.origin + location.pathname + '?guest';
+    h += '<div class="card"><h3>Guest view</h3><p class="cap">A link anyone can open without signing in, to watch the tracker: the 3D model, Status, Motor health, Trends, Energy flow and Events. Guests cannot reach Control or this page, and cannot change anything. When the tracker is off they see its last recorded day play back.</p>' +
+      '<div class="acc-row"><span class="lb2">Guest link</span><div class="seg" role="group" aria-label="Guest view">' +
+      [['on', 'On'], ['off', 'Off']].map(function (o) { return '<button type="button" data-guest="' + o[0] + '" aria-pressed="' + (ACCT.guest.on === (o[0] === 'on')) + '"' + (ACCT.busy ? ' disabled' : '') + '>' + o[1] + '</button>'; }).join('') + '</div></div>' +
+      (ACCT.guest.on ? '<div class="trj-row" style="margin-top:12px"><input readonly id="guestUrl" value="' + esc(gurl) + '" aria-label="Guest link"><button class="btn" id="guestCopy">Copy link</button><a class="btn" href="' + esc(gurl) + '" target="_blank" rel="noopener">Open</a></div>' : '') + '</div>';
+  }
   /* console data for the published site */
   if (!demo && mg && window.HW_CAD && !window.HW_PUBLIC) h += '<div class="card"><h3>3D model for the website</h3><p class="cap">The published site does not carry the CAD model; members download it after signing in. Telemetry needs no upload: the site reads it live from the tracker. Upload this console’s 3D model so members see it.</p>' +
     '<div class="trj-row"><button class="btn primary" id="pushData"' + (ACCT.busy ? ' disabled' : '') + '>Upload 3D model</button></div></div>';
@@ -3230,6 +3272,14 @@ function bindTeam(host) {
   var nt = $('newTeam'); if (nt) nt.onsubmit = function (e) { e.preventDefault(); var name = new FormData(nt).get('team');
     acctRun(function () { return sb.rpc('create_team', { team_name: name }); }, 'Team created. Add your members below.'); };
   if (!ACCT.team) return;
+  host.querySelectorAll('[data-guest]').forEach(function (b) { b.onclick = function () {
+    var on = b.dataset.guest === 'on';
+    acctRun(function () { return sb.from('trackers').update({ guest_view: on }).eq('id', ACCT.guest.id); }, on ? 'Guest link is on.' : 'Guest link is off. The link now shows a sign-in button instead.');
+  }; });
+  var gcp = $('guestCopy'); if (gcp) gcp.onclick = function () {
+    var u = $('guestUrl'); u.select(); try { navigator.clipboard.writeText(u.value); } catch (e) { document.execCommand('copy'); }
+    gcp.textContent = 'Copied'; setTimeout(function () { gcp.textContent = 'Copy link'; }, 1500);
+  };
   var mine = me(), pend = { sms: mine.sms_alerts !== false, lvl: mine.alert_level || 'critical', eml: mine.email_alerts !== false, via: mine.text_via || 'twilio' };
   host.querySelectorAll('[data-eml]').forEach(function (b) { b.onclick = function () { pend.eml = b.dataset.eml === 'on'; host.querySelectorAll('[data-eml]').forEach(function (x) { x.setAttribute('aria-pressed', x === b); }); }; });
   host.querySelectorAll('[data-via]').forEach(function (b) { b.onclick = function () { pend.via = b.dataset.via; $('carrierRow').hidden = pend.via !== 'carrier';
@@ -3293,8 +3343,12 @@ function bindTeam(host) {
       /* in demo there is no sign-up, so the person is listed as a member straight away */
       d.members.push({ user_id: 'demo-' + Date.now(), full_name: v.name, email: row.email, phone_e164: ph, role: v.role, sms_alerts: row.sms_alerts, alert_level: 'critical' });
       demoSave(d); return acctRun(function () {}, v.name + ' added (demo — no email or text was sent).'); }
+    var already = ACCT.roster.filter(function (m) { return (m.email || '').toLowerCase() === row.email; })[0];
+    if (already) { ACCT.msg = ''; ACCT.err = (already.full_name || row.email) + ' is already on this team as ' + ROLE_WORD[already.role].toLowerCase() + '. Change their role in the member list instead.'; acctPaint(); return; }
     acctRun(async function () {
       row.invited_by = ACCT.user.id;
+      /* one invite per email per team: an older one (still open, or used by someone since removed) is replaced, which also resends the link */
+      var old = await sb.from('team_invites').delete().eq('team_id', row.team_id).eq('email', row.email); if (old.error) return old;
       var a = await sb.from('team_invites').insert(row); if (a.error) return a;
       await sb.functions.invoke('notify', { body: { invite: true, team_id: ACCT.team.id, email: row.email } });
       return a;
@@ -3340,7 +3394,7 @@ function acctPaint() {
   var av = $('acctBtn');
   if (av) { var P = ACCT.profile || {}; av.textContent = ACCT.mode === 'demo' ? 'D' : initials(P.full_name, P.email); av.title = ACCT.mode === 'demo' ? 'Team (demo mode)' : 'Team and account'; }
   var host = $('acct');
-  if (host && !locked) { host.innerHTML = teamHTML(); bindTeam(host); }
+  if (host && !locked) { if (ACCT.mode === 'guest') host.innerHTML = ''; else { host.innerHTML = teamHTML(); bindTeam(host); } }
   if (LAST) { renderControl(); if (current === 'control') renderTrajectory(); }
 }
 
@@ -3367,6 +3421,7 @@ var SUBS = {
 };
 var current = 'twin';
 function show(name) {
+  if (GUEST && (name === 'control' || name === 'team')) name = 'twin';
   current = name;
   document.querySelectorAll('[data-view]').forEach(function (s) { s.hidden = s.dataset.view !== name; });
   document.querySelectorAll('[data-nav]').forEach(function (b) {
@@ -4348,6 +4403,9 @@ addEventListener("hw:stage", () => {
 { const sec = document.querySelector('[data-view="twin"]'); TWIN_VISIBLE = !!sec && !sec.hidden; }
 adopt(window.HW_TWIN_SITE || Object.keys(window.HW_SITES)[0]);
 setLive(true);                             /* the console follows the tracker as it reports */
+/* a guest arriving while the tracker is off sees its last recorded day play back
+   (10 min/s, looping) rather than a still model; Live jumps back to the newest reading */
+if (window.HW_GUEST && N > 1 && Date.now()/1000 - T[N-1] > 120) { setLive(false); simT = T[0]; playing = true; syncPlay(); }
 /* ══ components ═════════════════════════════════════════════════════
    Every part of the tracker: what it is, what the telemetry can actually say
    about it, and how it is doing at this moment. Where a part has no sensor,
