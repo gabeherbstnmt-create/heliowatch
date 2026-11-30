@@ -98,7 +98,7 @@ code{font-family:var(--code);font-size:.88em}
   border-radius:12px;background:var(--card);font-size:13.5px;color:var(--ink-2);box-shadow:var(--sh)}
 body.guest #acctBtn{display:none}
 /* guests see the Control page as it is, with everything that would send a command switched off */
-body.guest section[data-view="control"] :is([data-mode],[data-act],.dp,.mid,#joy,#spdIn,#trjSend,#trjCancel,#tSave,#tSaveMid,#tManual,#pathSave,#pathDel,[data-led],#bdReboot,#fwGo,#fwFile){
+body.guest section[data-view="control"] :is([data-mode],[data-act],.dp,.mid,#joy,#spdIn,#trjSend,#trjCancel,#tSave,#tSaveMid,#tManual,#pathSave,#pathDel,[data-led],#bdReboot,#bdCal,#fwGo,#fwFile){
   pointer-events:none;opacity:.38;filter:grayscale(1)}
 .guestchip{display:flex;align-items:center;gap:12px;height:44px;padding:0 6px 0 14px;border:1px solid var(--line);border-radius:12px;
   background:var(--card);box-shadow:var(--sh);font-size:13.5px;color:var(--ink-2);white-space:nowrap}
@@ -741,7 +741,7 @@ input.scrub::-moz-range-thumb{width:14px;height:14px;border-radius:50%;backgroun
 </style>
 
 <div class="gate" id="gate" hidden></div>
-<div class="verbadge" id="verBadge" title="HelioWatch 1.0.0, built Nov 30, 2026 from commit ae3ffec">v1.0.0 · ae3ffec · Nov 30, 2026</div>
+<div class="verbadge" id="verBadge" title="HelioWatch 1.0.0, built Nov 30, 2026 from commit 394552e">v1.0.0 · 394552e · Nov 30, 2026</div>
 <div class="app">
 <nav class="rail" id="tabs" aria-label="Sections">
   <div class="mark" title="HelioWatch"><svg width="28" height="28" viewBox="0 0 26 26" aria-hidden="true">
@@ -1895,7 +1895,7 @@ function issue(type, params, label) {
              : !cmdTracker() ? 'not connected to the tracker'
              : type === 'ota' && !canManage() ? 'only owners and admins can update firmware'
              : !canCommand() && type !== 'estop' ? 'your role (' + ROLE_WORD[ACCT.role].toLowerCase() + ') can watch but not command'
-             : CTL.estop && ['clear_faults', 'estop', 'led', 'reboot', 'ota'].indexOf(type) < 0 ? 'emergency stop latched'
+             : CTL.estop && ['clear_faults', 'estop', 'led', 'reboot', 'ota', 'calibrate_ldr'].indexOf(type) < 0 ? 'emergency stop latched'
              : (type === 'jog' || type === 'goto') && CTL.mode !== 'manual' ? 'motion requires manual mode' : null;
   if (reject) {
     CTL.local.unshift({ id: '—', label: label + ' — ' + reject, status: 'rejected', at: Date.now() });
@@ -1962,7 +1962,7 @@ function renderBoard() {
   var host = $('boardctl'); if (!host) return;
   var t = (DEV.trackers || []).find(function (x) { return x.device_id === M.device_id; }) || {};
   var s = t.last_sample || {}, d = s.device || {}, bl = d.bootloader, mg = canManage(), op = canCommand();
-  var sig = [s.fw, bl, d.led, mg, op, !!cmdTracker(), BOARD_MSG].join('|');
+  var sig = [s.fw, bl, d.led, d.ldr_cal, mg, op, !!cmdTracker(), BOARD_MSG].join('|');
   if (host.dataset.sig === sig) return;
   host.dataset.sig = sig;
   var row = function (k, v) { return '<div class="row"><span class="k">' + k + '</span><span class="v">' + v + '</span></div>'; };
@@ -1972,7 +1972,12 @@ function renderBoard() {
     row('LED', esc(d.led || '—')) + '</div>' +
     '<div class="trj-row" style="margin-top:12px">' + ['off', 'red', 'green', 'blue'].map(function (c) {
       return '<button class="btn" data-led="' + c + '"' + (op ? '' : ' disabled') + '>LED ' + c + '</button>'; }).join('') +
-    '<button class="btn" id="bdReboot"' + (op ? '' : ' disabled') + '>Restart board</button></div>';
+    '<button class="btn" id="bdReboot"' + (op ? '' : ' disabled') + '>Restart board</button></div>' +
+    /* firmware 0.9.8+: Auto steers from a saved even-light reading of the four sensors */
+    '<h3 style="margin-top:24px">Light sensors</h3><p class="cap">Auto compares the four sensors to steer. They don’t respond identically, so calibrate them once: ' +
+    'face the panel at an even light, such as straight up at the ceiling lights or under a sheet of paper, and press Calibrate. Recalibrate if a sensor or resistor is changed.</p>' +
+    '<div class="rows" style="margin-top:8px">' + row('Calibration', d.ldr_cal === true ? 'saved · Auto follows the brighter side' : d.ldr_cal === false ? 'not calibrated · Auto only follows light that changes' : 'needs firmware 0.9.8') + '</div>' +
+    '<div class="trj-row" style="margin-top:12px"><button class="btn primary" id="bdCal"' + (op && d.ldr_cal != null ? '' : ' disabled') + '>Calibrate light sensors</button></div>';
   if (mg) h += '<h3 style="margin-top:24px">Update firmware over Wi-Fi</h3><p class="cap">Build the file on any computer with ' +
     '<code>python3 scripts/release_firmware.py</code>, then choose it here. On its next check-in the board downloads it, checks it, installs it and restarts: about 2 to 4 minutes, most of it the download. The firmware above changes when it is done. ' +
     'If new firmware cannot get back on Wi-Fi, the board has to be reflashed over USB, so try changes on the bench first.</p>' +
@@ -1981,6 +1986,7 @@ function renderBoard() {
     (BOARD_MSG ? '<div class="heard' + (BOARD_MSG.bad ? ' bad' : '') + '" style="margin-top:12px">' + esc(BOARD_MSG.text) + '</div>' : '');
   host.innerHTML = h;
   host.querySelectorAll('[data-led]').forEach(function (b) { b.onclick = function () { issue('led', { color: b.dataset.led }, 'LED ' + b.dataset.led); }; });
+  $('bdCal').onclick = function () { if (confirm('Calibrate now? The light should be even across all four sensors.')) issue('calibrate_ldr', {}, 'calibrate light sensors'); };
   $('bdReboot').onclick = function () { if (confirm('Restart the tracker? It is offline for about 20 seconds.')) issue('reboot', {}, 'restart the board'); };
   var f = $('fwFile'), v = $('fwVer'), go = $('fwGo');
   if (!go) return;
